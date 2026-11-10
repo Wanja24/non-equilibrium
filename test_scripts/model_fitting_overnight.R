@@ -88,12 +88,47 @@ setwd("/Users/Wanja/Documents/non-equilibrium_data")
 df <- read_parquet("tables_wgs84_allyears/table_wgs84_2002-2023_train_50000px_seed42.parquet")
 scaling_params <- read.csv("tables_wgs84_allyears/scaling_params_train_50000px_seed42.csv")
 
-output_folder <- "output/output_overnight"
+output_folder <- "output/output_overnight_v2"
 
 # Check it loaded correctly
 dim(df)             # number of rows/columns
 str(df)             # columns
 names(df)           # column names
+
+
+### ---- Exclude CV outliers ---- 
+
+# Subset only locations that have pr sum cv and veg pr sum cv <= 50 for all years
+ok_ids <- tapply(df$pr_sum_cv <= 50 & df$veg_pr_sum_cv <= 50,
+                 df$location_id, all)
+df <- df[df$location_id %in% names(ok_ids)[ok_ids], ]
+nrow(df)
+length(unique(df$location_id))  # should equal n_sample_locations
+
+
+### ---- Take a sub-sample ---- 
+
+# Split locations into two distinct, reproducible samples (all years per location)
+set.seed(123)                      # keep fixed so the split is identical on every run
+n_sample_locations <- 25000        # size of each sample; adjust as needed
+
+all_locations <- sort(unique(df$location_id))   # sort() makes the result independent of row order
+
+#stopifnot(2 * n_sample_locations <= length(all_locations))  # both samples must fit
+
+# One random permutation of all locations, then take consecutive blocks
+shuffled <- sample(all_locations)
+locations_sample1 <- shuffled[1:n_sample_locations]
+locations_sample2 <- shuffled[(n_sample_locations + 1):(2 * n_sample_locations)]
+
+# Sanity checks: disjoint, correct size
+#stopifnot(length(intersect(locations_sample1, locations_sample2)) == 0)
+
+#df <- df[df$location_id %in% locations_sample1, ]  # sample 1 overwrites df
+#df <- df[df$location_id %in% locations_sample2, ] # if sample 2 should overwrite df
+
+nrow(df)                        # resulting row count
+length(unique(df$location_id))  # should equal n_sample_locations
 
 
 # Section 3: Data coding ----
@@ -282,6 +317,14 @@ model_registry <- list(
     family = tweedie(link = "log"),
     description = "Smoothers k=4/4, with CV, no space, with time"
   ),
+  mod6_wiggly_withoutSpace = list(
+    run = TRUE,
+    formula = Npp ~ poly(tmmx_mean_sc, 2) + s(pr_sum_sc, bs = "cr", k = 4) +
+      s(pr_sum_cv_sc, bs = "cr", k = 8) + elevation_mean_sc + year_sc,
+    spatial = "off",
+    family = tweedie(link = "log"),
+    description = "Smoothers k=4/8, wigglier CV, space + time"
+  ),
   vegmod1_linear = list(
     run = FALSE,
     formula = Npp ~ veg_tmmx_mean_sc + veg_pr_sum_sc + veg_pr_sum_cv_sc + vegetation_length_sc + elevation_mean_sc + year_sc,
@@ -328,6 +371,22 @@ model_registry <- list(
     spatial = "on",
     family = tweedie(link = "log"),
     description = "Vegetation period: Smoothers k=4/4, with CV, without vegetation length, space + time"
+  ),
+  vegmod7_wiggly_withoutSpace = list(
+    run = TRUE,
+    formula = Npp ~ poly(veg_tmmx_mean_sc, 2) + s(veg_pr_sum_sc, bs = "cr", k = 4) +
+      s(veg_pr_sum_cv_sc, bs = "cr", k = 8) + vegetation_length_sc + elevation_mean_sc + year_sc,
+    spatial = "off",
+    family = tweedie(link = "log"),
+    description = "Vegetation period: Smoothers k=4/8, wigglier CV, space + time"
+  ),
+  vegmod8_wiggly_withoutYear = list(
+    run = TRUE,
+    formula = Npp ~ poly(veg_tmmx_mean_sc, 2) + s(veg_pr_sum_sc, bs = "cr", k = 4) +
+      s(veg_pr_sum_cv_sc, bs = "cr", k = 8) + vegetation_length_sc + elevation_mean_sc,
+    spatial = "on",
+    family = tweedie(link = "log"),
+    description = "Vegetation period: Smoothers k=4/8, wigglier CV, space + time"
   ),
   # Example of a model using a DIFFERENT sample/mesh than the default
   mod6_bigsample = list(
