@@ -23,15 +23,17 @@ read_set <- function(name) {
   f <- sprintf("table_wgs84_2002-2023_%s_50000px_seed42.parquet", name)
   as.data.frame(read_parquet(file.path(dir_tab, f)))
 }
-datasets <- setNames(lapply(set_names, read_set), set_names)
 
 # Only needed if the parquet files were NOT already scaled in the other script
 # scaling_params <- read.csv(file.path(dir_tab, "scaling_params_train_100000px_seed42.csv"))
 
 # 3. Load models ----
-# Named list. Add as many models as you like.
-models <- list(
-  vegmod3_smooth = readRDS("output/output_overnight/vegmod3_smooth_20261016.rds")
+
+output_folder <- "output/output_overnight_v2"
+mod_names <- c("vegmod7_wiggly_withoutSpace_small_20261114")
+models <- setNames(
+  lapply(mod_names, function(m) readRDS(file.path(output_folder, paste0(m, ".rds")))),
+  mod_names
 )
 
 # `datasets` is shared by all models. If models were trained on different train
@@ -50,6 +52,16 @@ evaluate <- function(fit, d, response = "Npp") {
   mu <- predict_chunked(fit, d, chunk)
   y  <- d[[response]]
   ok <- is.finite(mu) & is.finite(y)
+  
+  # keep the full prediction vector, row-aligned with `d` (NA where not finite)
+  preds <- data.frame(
+    row_id      = seq_len(nrow(d)),
+    location_id = d$location_id,
+    year        = d$year,
+    obs         = y,
+    pred        = mu
+  )
+  
   y <- y[ok]; mu <- mu[ok]
   
   rp  <- tidy(fit, "ran_pars")
@@ -57,25 +69,56 @@ evaluate <- function(fit, d, response = "Npp") {
   p   <- rp$estimate[rp$term == "tweedie_p"]
   i   <- if (length(y) > ll_n) sample.int(length(y), ll_n) else seq_along(y)
   
-  data.frame(
+  metrics <- data.frame(
     loglik = mean(log(dtweedie(y[i], mu = mu[i], phi = phi, power = p)), na.rm = TRUE),
     rmse   = sqrt(mean((y - mu)^2)),
     mae    = mean(abs(y - mu))
   )
+  list(metrics = metrics, preds = preds)
 }
 
-# 5. Run evaluation ----
-# models: named list of fitted models; datasets: named list (train, test1, ...)
+# 5. Run evaluation, saving after every model x dataset ----
 set.seed(1)
-results <- do.call(rbind, lapply(names(models), function(m) {
-  do.call(rbind, lapply(names(datasets), function(s) {
-    message(format(Sys.time(), "%H:%M:%S"), "  ", m, " on ", s)
-    cbind(model = m, dataset = s, evaluate(models[[m]], datasets[[s]], response))
-  }))
-}))
+stamp <- format(Sys.Date(), "%Y%m%d")
 
-# 6. Output ----
+diag_folders <- setNames(file.path(output_folder, paste0(mod_names, "_diagnostics")), mod_names)
+for (f in diag_folders) dir.create(f, showWarnings = FALSE, recursive = TRUE)
+
+results_list <- list()
+
+for (s in set_names) {
+  d <- read_set(s)                       # only this dataset is in memory
+  
+  for (mod_name in mod_names) {
+    message(format(Sys.time(), "%H:%M:%S"), "  ", mod_name, " on ", s)
+    r <- evaluate(models[[mod_name]], d, response)
+    
+    metrics <- cbind(model = mod_name, dataset = s, r$metrics)
+    preds   <- cbind(model = mod_name, dataset = s, r$preds)
+    
+    # predictions: one file per model x dataset, written immediately
+    write_parquet(preds,
+                  file.path(diag_folders[[mod_name]],
+                            sprintf("model_evaluation_predictions_%s_%s_%s.parquet", mod_name, s, stamp)))
+    
+    # metrics: cumulative csv per model, rewritten after each dataset
+    results_list[[paste(mod_name, s)]] <- metrics
+    res_mod <- do.call(rbind, results_list[startsWith(names(results_list), paste0(mod_name, " "))])
+    write.csv(res_mod,
+              file.path(diag_folders[[mod_name]], sprintf("model_evaluation_%s_%s.csv", mod_name, stamp)),
+              row.names = FALSE)
+    
+    rm(r, preds, metrics); gc()
+  }
+  
+  rm(d); gc()                            # free the dataset before loading the next
+}
+
+# 6. Combined output across models ----
+results <- do.call(rbind, results_list)
+rownames(results) <- NULL
 print(results, digits = 4)
 
-stamp <- format(Sys.Date(), "%Y%m%d")
-write.csv(results, sprintf("output/output_overnight/model_evaluation_vegmod3_smooth_%s.csv", stamp), row.names = FALSE)
+write.csv(results,
+          file.path(output_folder, sprintf("model_evaluation_all_models_%s.csv", stamp)),
+          row.names = FALSE)
