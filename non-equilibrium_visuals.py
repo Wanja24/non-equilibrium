@@ -52,7 +52,7 @@ def _(mo):
 
 @app.cell
 def _(pl):
-    df = pl.read_parquet("/Users/Wanja/Documents/non-equilibrium_data/cv_new/table_wgs84_2002_with_cv.parquet")
+    df = pl.read_parquet("/Users/Wanja/Documents/non-equilibrium_data/tables_wgs84_allyears/table_wgs84_2002-2023_train_50000px_seed42.parquet")
     return (df,)
 
 
@@ -83,7 +83,7 @@ def _(rasterio, rxr):
 @app.cell
 def _(rxr):
     # ---------- Load my CV raster ----------
-    cv_path = "/Users/Wanja/Documents/non-equilibrium_data/cv_new/cv.tif"
+    cv_path = "/Users/Wanja/Documents/non-equilibrium_data/cv/cv.tif"
 
     cv = rxr.open_rasterio(cv_path, masked=True)
     return (cv,)
@@ -97,7 +97,7 @@ def _(mo):
 
 @app.cell
 def _(alt, df, mo, pl):
-    numeric_cols = [c for c, dt in df.schema.items() if dt.is_numeric()]
+    numeric_cols = [c for c, dt in df.schema.items() if dt.is_numeric() and c[-2:]!="sc"]
 
     # Bin each column independently, then combine into one long dataframe
     frames = []
@@ -184,7 +184,7 @@ def _(mo):
 @app.cell
 def _(alt, pl):
     # ---------- Scatterplot (20000 points sampled, 0.99 percent of predictor var) ----------
-    def make_pair_scatter(df: pl.DataFrame, response_col: str, predictor_col: str, chart_title: str, sample_size: int = 20000, percentage_to_viz: float = 0.99) -> alt.Chart:
+    def make_pair_scatter(df: pl.DataFrame, response_col: str, predictor_col: str, chart_title: str, sample_size: int = 20000, percentage_to_viz: list = [0.99, 0.99]) -> alt.Chart:
         """Build a scatterplot of a response variable against a predictor, using a sample.
 
         Extreme predictor outliers are excluded first via `percentage_to_viz`
@@ -205,8 +205,8 @@ def _(alt, pl):
                 of 42 for reproducibility) after filtering. If fewer rows
                 remain after filtering than `sample_size`, all remaining rows
                 are used instead. Defaults to 20,000.
-            percentage_to_viz: Quantile cutoff (0-1) applied to `predictor_col`
-                before sampling, used to exclude extreme outliers from the
+            percentage_to_viz: Quantile cutoffs (0-1) applied to `response_col` and `predictor_col`
+                respectively before sampling, used to exclude extreme outliers from the
                 visualized range. Defaults to 0.99 (top 1% excluded).
 
         Returns:
@@ -217,10 +217,11 @@ def _(alt, pl):
         filtered_df = (
             df.select([response_col, predictor_col])
             .drop_nulls()
-            .filter(pl.col(predictor_col) <= pl.col(predictor_col).quantile(percentage_to_viz))
+            .filter(pl.col(response_col) <= pl.col(response_col).quantile(percentage_to_viz[0]))
+            .filter(pl.col(predictor_col) <= pl.col(predictor_col).quantile(percentage_to_viz[1]))
         )
         local_df = filtered_df.sample(n=min(sample_size, filtered_df.height), seed=42).to_pandas()
-    
+
         return (
             alt.Chart(local_df)
             .mark_circle(size=10, opacity=0.25)
@@ -243,6 +244,7 @@ def _(alt, pl):
         sample_size: int = 5_000,
         facet_columns: int = 3,
         seed: int = 42,
+        percentage_to_viz: list = [0.99, 1.0]
     ) -> alt.Chart:
         """Build a faceted grid of scatterplots, one per predictor column.
 
@@ -274,7 +276,11 @@ def _(alt, pl):
         """
 
         # Sample first, since a scatter plots raw points rather than aggregating
-        df_scatter_sample = full_df.sample(n=sample_size, seed=seed)
+        df_scatter_sample = ( 
+            full_df
+                .filter(pl.col(target_col) <= pl.col(target_col).quantile(percentage_to_viz[0]))
+                .sample(n=sample_size, seed=seed)
+        )
 
         scatter_long_df = (
             df_scatter_sample.select([target_col] + predictor_cols)
@@ -308,7 +314,7 @@ def _(alt, pl):
 @app.cell
 def _(alt, pl):
     # ---------- Boxplot (binned showing bin starts, full data, 0.99 of predictor var) ----------
-    def make_pair_boxplot(full_df: pl.DataFrame, response_col: str, predictor_col: str, chart_title: str, percentage_to_viz: float = 0.99, bin_count : int = 16, px_per_bin: int = 20) -> alt.Chart:
+    def make_pair_boxplot(full_df: pl.DataFrame, response_col: str, predictor_col: str, chart_title: str, percentage_to_viz: list = [0.99, 0.99], bin_count : int = 16, px_per_bin: int = 20) -> alt.Chart:
         """Build a binned boxplot of a response variable against a predictor.
 
         The predictor is bucketed into evenly-spaced bins (computed in polars
@@ -340,7 +346,12 @@ def _(alt, pl):
             or passed to `mo.ui.altair_chart`.
         """
 
-        filtered_df = full_df.select([response_col, predictor_col]).drop_nulls().filter(pl.col(predictor_col) <= pl.col(predictor_col).quantile(percentage_to_viz))
+        filtered_df = (
+            full_df.select([response_col, predictor_col])
+                .drop_nulls()
+                .filter(pl.col(response_col) <= pl.col(response_col).quantile(percentage_to_viz[0]))
+                .filter(pl.col(predictor_col) <= pl.col(predictor_col).quantile(percentage_to_viz[1]))
+        )
         x_min, x_max = float(filtered_df[predictor_col].min()), float(filtered_df[predictor_col].max())
         x_step = (x_max - x_min) / bin_count if x_max > x_min else 1.0
 
@@ -368,7 +379,7 @@ def _(alt, pl):
             .sort("pair_bin_start")
             .to_pandas()
         )
-    
+
         chart_width = max(280, bin_count * px_per_bin)
 
         base = alt.Chart(summary).encode(x=alt.X("pair_bin_start:O", title=predictor_col, axis=alt.Axis(labelAngle=-45)))
@@ -388,9 +399,9 @@ def _(alt, pl):
         response_col: str,
         predictor_cols: list[str],
         bin_count: int = 12,
-        percentage_to_viz: float = 1.0,
+        percentage_to_viz : list = [0.99, 0.99],
         facet_columns: int = 3,
-        px_per_bin: int = 18,
+        px_per_bin: int = 18
     ) -> alt.Chart:
         """Build a faceted grid of binned boxplots, one per predictor column.
 
@@ -407,7 +418,7 @@ def _(alt, pl):
             predictor_cols: List of numeric columns to facet over, one panel
                 per column.
             bin_count: Number of bins per predictor. Defaults to 12.
-            percentage_to_viz: Quantile cutoff (0-1) applied to each predictor
+            percentage_to_viz: Quantile cutoff (0-1) applied to response and each predictor
                 before binning, to exclude extreme outliers. Defaults to 0.99.
             facet_columns: Number of panels per row in the grid. Defaults to 4.
             px_per_bin: Pixels of width allotted per bin, used to size each
@@ -416,12 +427,14 @@ def _(alt, pl):
         Returns:
             An Altair faceted chart, ready for `mo.ui.altair_chart`.
         """
+        sel_df = full_df.filter(pl.col(response_col) <= pl.col(response_col).quantile(percentage_to_viz[0]))
+        
         box_frames = []
         for box_col in predictor_cols:
             filtered = (
-                full_df.select([response_col, box_col])
+                sel_df.select([response_col, box_col])
                 .drop_nulls()
-                .filter(pl.col(box_col) <= pl.col(box_col).quantile(percentage_to_viz))
+                .filter(pl.col(box_col) <= pl.col(box_col).quantile(percentage_to_viz[1]))
             )
             box_x_min, box_x_max = float(filtered[box_col].min()), float(filtered[box_col].max())
             box_x_step = (box_x_max - box_x_min) / bin_count if box_x_max > box_x_min else 1.0
@@ -585,23 +598,46 @@ def _(mo):
 
 
 @app.cell
-def _(df, df_continent, make_grid_scatter, mo):
-    scatter_grid_sample_size = min(4_000, df_continent.height)
+def _(mo):
+    covariates_percentage_response = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    covariates_percentage_predictor = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    covariates_percentage = mo.hstack([mo.md(f"Percentage of response to display: {covariates_percentage_response}"), mo.md(f"Percentage of predictor to display: {covariates_percentage_predictor}")])
+    covariates_percentage
+    return covariates_percentage_predictor, covariates_percentage_response
+
+
+@app.cell
+def _(
+    covariates_percentage_predictor,
+    covariates_percentage_response,
+    df,
+    df_continent,
+    make_grid_scatter,
+    mo,
+):
+    scatter_grid_sample_size = min(2_000, df_continent.height)
 
     scatter_predictor_cols = [c for c in df.columns if c.startswith("tmm") or c.startswith("veg_tmm")]
     scatter_predictor_cols += ["vegetation_length", "elevation_mean"]
 
-    npp_scatter_grid = make_grid_scatter(df_continent, scatter_predictor_cols, sample_size=scatter_grid_sample_size)
+    npp_scatter_grid = make_grid_scatter(df_continent, scatter_predictor_cols, sample_size=scatter_grid_sample_size, percentage_to_viz=[covariates_percentage_response.value, covariates_percentage_predictor.value])
     mo.ui.altair_chart(npp_scatter_grid)
     return
 
 
 @app.cell
-def _(df, df_continent, make_grid_boxplot, mo):
+def _(
+    covariates_percentage_predictor,
+    covariates_percentage_response,
+    df,
+    df_continent,
+    make_grid_boxplot,
+    mo,
+):
     box_predictor_cols1 = [c for c in df.columns if c.startswith("tmm") or c.startswith("veg_tmm")]
     box_predictor_cols1 += ["vegetation_length", "elevation_mean"]
 
-    box_grid1 = make_grid_boxplot(df_continent, "Npp", box_predictor_cols1)
+    box_grid1 = make_grid_boxplot(df_continent, "Npp", box_predictor_cols1, percentage_to_viz=[covariates_percentage_response.value, covariates_percentage_predictor.value])
     mo.ui.altair_chart(box_grid1)
     return
 
@@ -613,11 +649,27 @@ def _(mo):
 
 
 @app.cell
-def _(df_continent, make_pair_boxplot, make_pair_scatter, mo):
-    pair_scatter_pr_vs_cv = make_pair_scatter(df_continent, "pr_sum_cv", "pr_sum", "Yearly precipitation vs. CV precipitation", percentage_to_viz=0.95)
-    pair_scatter_vegpr_vs_cv = make_pair_scatter(df_continent, "veg_pr_sum_cv", "veg_pr_sum", "Precipitation vs. CV precipitation in vegetation period", percentage_to_viz=0.95)
-    pair_box_pr_vs_cv = make_pair_boxplot(df_continent, "pr_sum_cv", "pr_sum", "Yearly precipitation vs. CV precipitation", bin_count=20, percentage_to_viz=0.95)
-    pair_box_vegpr_vs_cv = make_pair_boxplot(df_continent, "veg_pr_sum_cv", "veg_pr_sum", "Precipitation vs. CV precipitation in vegetation period", bin_count=20, percentage_to_viz=0.95)
+def _(mo):
+    prec_percentage_response = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    prec_percentage_predictor = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    prec_percentage = mo.hstack([mo.md(f"Percentage of response to display: {prec_percentage_response}"), mo.md(f"Percentage of predictor to display: {prec_percentage_predictor}")])
+    prec_percentage
+    return prec_percentage_predictor, prec_percentage_response
+
+
+@app.cell
+def _(
+    df_continent,
+    make_pair_boxplot,
+    make_pair_scatter,
+    mo,
+    prec_percentage_predictor,
+    prec_percentage_response,
+):
+    pair_scatter_pr_vs_cv = make_pair_scatter(df_continent, "pr_sum_cv", "pr_sum", "Yearly precipitation vs. CV precipitation", percentage_to_viz=[prec_percentage_response.value, prec_percentage_predictor.value])
+    pair_scatter_vegpr_vs_cv = make_pair_scatter(df_continent, "veg_pr_sum_cv", "veg_pr_sum", "Precipitation vs. CV precipitation in vegetation period", percentage_to_viz=[prec_percentage_response.value, prec_percentage_predictor.value])
+    pair_box_pr_vs_cv = make_pair_boxplot(df_continent, "pr_sum_cv", "pr_sum", "Yearly precipitation vs. CV precipitation", bin_count=20, percentage_to_viz=[prec_percentage_response.value, prec_percentage_predictor.value])
+    pair_box_vegpr_vs_cv = make_pair_boxplot(df_continent, "veg_pr_sum_cv", "veg_pr_sum", "Precipitation vs. CV precipitation in vegetation period", bin_count=20, percentage_to_viz=[prec_percentage_response.value, prec_percentage_predictor.value])
 
     pair_scatter_pr_vs_cv_row = pair_scatter_pr_vs_cv | pair_scatter_vegpr_vs_cv 
     pair_box_pr_vs_cv_row = pair_box_pr_vs_cv | pair_box_vegpr_vs_cv
@@ -633,11 +685,26 @@ def _(mo):
 
 
 @app.cell
-def _(df_continent, make_pair_scatter, mo):
-    pair_scatter_pr = make_pair_scatter(df_continent, "Npp", "pr_sum", "Npp vs. pr_sum")
-    pair_scatter_vegpr = make_pair_scatter(df_continent, "Npp", "veg_pr_sum", "Npp vs. veg_pr_sum")
-    pair_scatter_prcv = make_pair_scatter(df_continent, "Npp", "pr_sum_cv", "Npp vs. pr_sum_cv")
-    pair_scatter_vegprcv = make_pair_scatter(df_continent, "Npp", "veg_pr_sum_cv", "Npp vs. veg_pr_sum_cv")
+def _(mo):
+    prec_npp_percentage_response = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    prec_npp_percentage_predictor = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    prec_npp_percentage = mo.hstack([mo.md(f"Percentage of response to display: {prec_npp_percentage_response}"), mo.md(f"Percentage of predictor to display: {prec_npp_percentage_predictor}")])
+    prec_npp_percentage
+    return prec_npp_percentage_predictor, prec_npp_percentage_response
+
+
+@app.cell
+def _(
+    df_continent,
+    make_pair_scatter,
+    mo,
+    prec_npp_percentage_predictor,
+    prec_npp_percentage_response,
+):
+    pair_scatter_pr = make_pair_scatter(df_continent, "Npp", "pr_sum", "Npp vs. pr_sum", percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
+    pair_scatter_vegpr = make_pair_scatter(df_continent, "Npp", "veg_pr_sum", "Npp vs. veg_pr_sum", percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
+    pair_scatter_prcv = make_pair_scatter(df_continent, "Npp", "pr_sum_cv", "Npp vs. pr_sum_cv", percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
+    pair_scatter_vegprcv = make_pair_scatter(df_continent, "Npp", "veg_pr_sum_cv", "Npp vs. veg_pr_sum_cv", percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
 
 
     pair_scatter_row1 = pair_scatter_pr | pair_scatter_vegpr
@@ -648,11 +715,17 @@ def _(df_continent, make_pair_scatter, mo):
 
 
 @app.cell
-def _(df_continent, make_pair_boxplot, mo):
-    pair_box_pr = make_pair_boxplot(df_continent, "Npp", "pr_sum", "Npp vs. pr_sum", bin_count=20)
-    pair_box_vegpr = make_pair_boxplot(df_continent, "Npp", "veg_pr_sum", "Npp vs. veg_pr_sum", bin_count=20)
-    pair_box_prcv = make_pair_boxplot(df_continent, "Npp", "pr_sum_cv", "Npp vs. pr_sum_cv", bin_count=20)
-    pair_box_vegprcv = make_pair_boxplot(df_continent, "Npp", "veg_pr_sum_cv", "Npp vs. veg_pr_sum_cv", bin_count=20)
+def _(
+    df_continent,
+    make_pair_boxplot,
+    mo,
+    prec_npp_percentage_predictor,
+    prec_npp_percentage_response,
+):
+    pair_box_pr = make_pair_boxplot(df_continent, "Npp", "pr_sum", "Npp vs. pr_sum", bin_count=20, percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
+    pair_box_vegpr = make_pair_boxplot(df_continent, "Npp", "veg_pr_sum", "Npp vs. veg_pr_sum", bin_count=20, percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
+    pair_box_prcv = make_pair_boxplot(df_continent, "Npp", "pr_sum_cv", "Npp vs. pr_sum_cv", bin_count=20, percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
+    pair_box_vegprcv = make_pair_boxplot(df_continent, "Npp", "veg_pr_sum_cv", "Npp vs. veg_pr_sum_cv", bin_count=20, percentage_to_viz=[prec_npp_percentage_response.value, prec_npp_percentage_predictor.value])
 
     pair_box_row1 = pair_box_pr | pair_box_vegpr
     pair_box_row2 = pair_box_prcv | pair_box_vegprcv
@@ -668,11 +741,26 @@ def _(mo):
 
 
 @app.cell
-def _(df_continent, make_pair_scatter, mo):
-    pair_scatter_pr_nppcv = make_pair_scatter(df_continent, "Npp_cv", "pr_sum", "Npp_cv vs. pr_sum")
-    pair_scatter_vegpr_nppcv = make_pair_scatter(df_continent, "Npp_cv", "veg_pr_sum", "Npp_cv vs. veg_pr_sum")
-    pair_scatter_prcv_nppcv = make_pair_scatter(df_continent, "Npp_cv", "pr_sum_cv", "Npp_cv vs. pr_sum_cv")
-    pair_scatter_vegprcv_nppcv = make_pair_scatter(df_continent, "Npp_cv", "veg_pr_sum_cv", "Npp_cv vs. veg_pr_sum_cv")
+def _(mo):
+    npp_cv_percentage_response = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    npp_cv_percentage_predictor = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    npp_cv_percentage = mo.hstack([mo.md(f"Percentage of response to display: {npp_cv_percentage_response}"), mo.md(f"Percentage of predictor to display: {npp_cv_percentage_predictor}")])
+    npp_cv_percentage
+    return npp_cv_percentage_predictor, npp_cv_percentage_response
+
+
+@app.cell
+def _(
+    df_continent,
+    make_pair_scatter,
+    mo,
+    npp_cv_percentage_predictor,
+    npp_cv_percentage_response,
+):
+    pair_scatter_pr_nppcv = make_pair_scatter(df_continent, "Npp_cv", "pr_sum", "Npp_cv vs. pr_sum", percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
+    pair_scatter_vegpr_nppcv = make_pair_scatter(df_continent, "Npp_cv", "veg_pr_sum", "Npp_cv vs. veg_pr_sum", percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
+    pair_scatter_prcv_nppcv = make_pair_scatter(df_continent, "Npp_cv", "pr_sum_cv", "Npp_cv vs. pr_sum_cv", percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
+    pair_scatter_vegprcv_nppcv = make_pair_scatter(df_continent, "Npp_cv", "veg_pr_sum_cv", "Npp_cv vs. veg_pr_sum_cv", percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
 
 
     pair_scatter_nppcv_row1 = pair_scatter_pr_nppcv | pair_scatter_vegpr_nppcv
@@ -683,11 +771,17 @@ def _(df_continent, make_pair_scatter, mo):
 
 
 @app.cell
-def _(df_continent, make_pair_boxplot, mo):
-    pair_box_pr_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "pr_sum", "Npp_cv vs. pr_sum", bin_count=20)
-    pair_box_vegpr_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "veg_pr_sum", "Npp_cv vs. veg_pr_sum", bin_count=20)
-    pair_box_prcv_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "pr_sum_cv", "Npp_cv vs. pr_sum_cv", bin_count=20)
-    pair_box_vegprcv_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "veg_pr_sum_cv", "Npp_cv vs. veg_pr_sum_cv", bin_count=20)
+def _(
+    df_continent,
+    make_pair_boxplot,
+    mo,
+    npp_cv_percentage_predictor,
+    npp_cv_percentage_response,
+):
+    pair_box_pr_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "pr_sum", "Npp_cv vs. pr_sum", bin_count=20, percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
+    pair_box_vegpr_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "veg_pr_sum", "Npp_cv vs. veg_pr_sum", bin_count=20, percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
+    pair_box_prcv_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "pr_sum_cv", "Npp_cv vs. pr_sum_cv", bin_count=20, percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
+    pair_box_vegprcv_nppcv = make_pair_boxplot(df_continent, "Npp_cv", "veg_pr_sum_cv", "Npp_cv vs. veg_pr_sum_cv", bin_count=20, percentage_to_viz=[npp_cv_percentage_response.value, npp_cv_percentage_predictor.value])
 
     pair_box_nppcv_row1 = pair_box_pr_nppcv | pair_box_vegpr_nppcv
     pair_box_nppcv_row2 = pair_box_prcv_nppcv | pair_box_vegprcv_nppcv
@@ -713,6 +807,237 @@ def _(df_continent, make_threshold_boxplot, mo):
 
 @app.cell
 def _(mo):
+    mo.md(text="## Influence of precipitation variability on rain-use-efficiency")
+    return
+
+
+@app.cell
+def _(mo):
+    rue_cv_percentage_response = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    rue_cv_percentage_predictor = mo.ui.slider(start=0.5, stop=1.0, step=0.01, value = 1.0)
+    rue_cv_percentage = mo.hstack([mo.md(f"Percentage of response to display: {rue_cv_percentage_response}"), mo.md(f"Percentage of predictor to display: {rue_cv_percentage_predictor}")])
+    rue_cv_percentage
+    return rue_cv_percentage_predictor, rue_cv_percentage_response
+
+
+@app.cell
+def _(
+    df,
+    make_pair_scatter,
+    mo,
+    rue_cv_percentage_predictor,
+    rue_cv_percentage_response,
+):
+    rue_pr_cv_scatter = make_pair_scatter(df, "rue", "pr_sum_cv", "RUE vs Precipitation CV", percentage_to_viz=[rue_cv_percentage_response.value, rue_cv_percentage_predictor.value])
+    rue_veg_pr_cv_scatter = make_pair_scatter(df, "rue", "veg_pr_sum_cv", "RUE vs Precipitation CV", percentage_to_viz=[rue_cv_percentage_response.value, rue_cv_percentage_predictor.value])
+    rue_cv_scatter = rue_pr_cv_scatter | rue_veg_pr_cv_scatter
+    mo.ui.altair_chart(rue_cv_scatter)
+    return
+
+
+@app.cell
+def _(
+    df,
+    make_pair_boxplot,
+    mo,
+    rue_cv_percentage_predictor,
+    rue_cv_percentage_response,
+):
+    rue_pr_cv_plot = make_pair_boxplot(df, "rue", "pr_sum_cv", "RUE vs Precipitation CV", percentage_to_viz=[rue_cv_percentage_response.value, rue_cv_percentage_predictor.value])
+    rue_veg_pr_cv_plot = make_pair_boxplot(df, "rue", "veg_pr_sum_cv", "RUE vs Precipitation CV", percentage_to_viz=[rue_cv_percentage_response.value, rue_cv_percentage_predictor.value])
+    rue_cv_plots = rue_pr_cv_plot | rue_veg_pr_cv_plot
+    mo.ui.altair_chart(rue_cv_plots)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(text="## Temporal plots")
+    return
+
+
+@app.cell
+def _(df, pl):
+    # Aggregate: median, Q1, Q3 per year, per metric
+    df_yearly = df.group_by("year").agg([
+        pl.col("Npp").median().alias("Npp_median"),
+        pl.col("Npp").quantile(0.25).alias("Npp_q1"),
+        pl.col("Npp").quantile(0.75).alias("Npp_q3"),
+        pl.col("pr_sum").median().alias("pr_sum_median"),
+        pl.col("pr_sum").quantile(0.25).alias("pr_sum_q1"),
+        pl.col("pr_sum").quantile(0.75).alias("pr_sum_q3"),
+        pl.col("veg_pr_sum").median().alias("veg_pr_sum_median"),
+        pl.col("veg_pr_sum").quantile(0.25).alias("veg_pr_sum_q1"),
+        pl.col("veg_pr_sum").quantile(0.75).alias("veg_pr_sum_q3"),
+        pl.col("rue").median().alias("rue_median"),
+        pl.col("rue").quantile(0.25).alias("rue_q1"),
+        pl.col("rue").quantile(0.75).alias("rue_q3"),
+    ]).sort("year")
+
+    # Reshape to long format, one row per year x metric, with median/Q1/Q3
+    metrics = ["Npp", "pr_sum", "veg_pr_sum", "rue"]
+    df_long = pl.concat([
+        df_yearly.select([
+            "year",
+            pl.lit(m).alias("metric"),
+            pl.col(f"{m}_median").alias("median"),
+            pl.col(f"{m}_q1").alias("lower"),
+            pl.col(f"{m}_q3").alias("upper"),
+        ])
+        for m in metrics
+    ])
+    return (df_long,)
+
+
+@app.cell
+def _(alt, df_long, pl):
+    raw_metrics_dual = ["Npp", "pr_sum", "veg_pr_sum"]
+    rue_metrics_dual = ["rue"]
+
+    df_long_raw = df_long.filter(pl.col("metric").is_in(raw_metrics_dual))
+    df_long_rue = df_long.filter(pl.col("metric").is_in(rue_metrics_dual))
+
+    color_scale_dual = alt.Scale(
+        domain=["Npp", "pr_sum", "veg_pr_sum", "rue"],
+        range=["#009E73", "#0072B2", "#56B4E9", "#E69F00"]
+    )
+
+    # --- Left-axis group: Npp, pr_sum, veg_pr_sum ---
+    band_raw_dual = alt.Chart(df_long_raw).mark_errorband(opacity=0.1).encode(
+        x=alt.X("year:O", title="Year"),
+        y=alt.Y("lower:Q", title="Npp / Precipitation"),
+        y2="upper:Q",
+        color=alt.Color("metric:N", scale=color_scale_dual, title="Metric"),
+        tooltip=["year", "metric", "median", "lower", "upper"]
+    )
+
+    line_raw_dual = alt.Chart(df_long_raw).mark_line().encode(
+        x=alt.X("year:O"),
+        y=alt.Y("median:Q", title="Npp / Precipitation"),
+        color=alt.Color("metric:N", scale=color_scale_dual),
+        tooltip=["year", "metric", "median", "lower", "upper"]
+    )
+
+    layer_raw_dual = alt.layer(band_raw_dual, line_raw_dual)
+
+    # --- Right-axis group: rue, veg_rue ---
+    band_rue_dual = alt.Chart(df_long_rue).mark_errorband(opacity=0.1).encode(
+        x=alt.X("year:O"),
+        y=alt.Y("lower:Q", title="RUE", axis=alt.Axis(orient="right")),
+        y2="upper:Q",
+        color=alt.Color("metric:N", scale=color_scale_dual),
+        tooltip=["year", "metric", "median", "lower", "upper"]
+    )
+
+    line_rue_dual = alt.Chart(df_long_rue).mark_line().encode(
+        x=alt.X("year:O"),
+        y=alt.Y("median:Q", title="RUE", axis=alt.Axis(orient="right")),
+        color=alt.Color("metric:N", scale=color_scale_dual),
+        tooltip=["year", "metric", "median", "lower", "upper"]
+    )
+
+    layer_rue_dual = alt.layer(band_rue_dual, line_rue_dual)
+
+    # --- Combine with independent scales at the TOP level only ---
+    chart_dual_axis = alt.layer(
+        layer_raw_dual, layer_rue_dual
+    ).resolve_scale(
+        y="independent"
+    ).properties(
+        width=700,
+        height=400,
+        title="NPP, Precipitation, and Rain Use Efficiency over Time (median, IQR band)"
+    )
+
+    chart_dual_axis
+    return
+
+
+@app.cell
+def _(mo):
+    lat_input = mo.ui.number(start=-90, stop=90, value=45.0, label="Latitude")
+    lon_input = mo.ui.number(start=-180, stop=180, value=10.0, label="Longitude")
+    mo.hstack([lat_input, lon_input])
+    return lat_input, lon_input
+
+
+@app.cell
+def _(alt, df, lat_input, lon_input, pl):
+    # Find the nearest available pixel to the requested lat/lon
+    target_lat = lat_input.value
+    target_lon = lon_input.value
+
+    nearest_location = (
+        df.select(["latitude", "longitude"])
+        .unique()
+        .with_columns(
+            (
+                (pl.col("latitude") - target_lat) ** 2
+                + (pl.col("longitude") - target_lon) ** 2
+            ).sqrt().alias("dist")
+        )
+        .sort("dist")
+        .head(1)
+    )
+    nearest_lat = nearest_location["latitude"][0]
+    nearest_lon = nearest_location["longitude"][0]
+
+    df_single_loc = (
+        df.filter(
+            (pl.col("latitude") == nearest_lat) & (pl.col("longitude") == nearest_lon)
+        )
+        .sort("year")
+    )
+
+    # Reshape to long format
+    metrics_loc = ["Npp", "pr_sum", "veg_pr_sum", "rue"]
+    df_long_loc = df_single_loc.select(["year"] + metrics_loc).unpivot(
+        index="year", variable_name="metric", value_name="value"
+    )
+
+    raw_metrics_loc = ["Npp", "pr_sum", "veg_pr_sum"]
+    rue_metrics_loc = ["rue"]
+
+    df_long_loc_raw = df_long_loc.filter(pl.col("metric").is_in(raw_metrics_loc))
+    df_long_loc_rue = df_long_loc.filter(pl.col("metric").is_in(rue_metrics_loc))
+
+    color_scale_loc = alt.Scale(
+        domain=["Npp", "pr_sum", "veg_pr_sum", "rue"],
+        range=["#009E73", "#0072B2", "#56B4E9", "#E69F00"]
+    )
+
+    # --- Left axis: Npp, pr_sum, veg_pr_sum ---
+    line_loc_raw = alt.Chart(df_long_loc_raw).mark_line(point=True).encode(
+        x=alt.X("year:O", title="Year"),
+        y=alt.Y("value:Q", title="Npp / Precipitation"),
+        color=alt.Color("metric:N", scale=color_scale_loc, title="Metric"),
+        tooltip=["year", "metric", "value"]
+    )
+
+    # --- Right axis: rue, veg_rue ---
+    line_loc_rue = alt.Chart(df_long_loc_rue).mark_line(point=True).encode(
+        x=alt.X("year:O"),
+        y=alt.Y("value:Q", title="RUE", axis=alt.Axis(orient="right")),
+        color=alt.Color("metric:N", scale=color_scale_loc),
+        tooltip=["year", "metric", "value"]
+    )
+
+    chart_single_location = alt.layer(
+        line_loc_raw, line_loc_rue
+    ).resolve_scale(
+        y="independent"
+    ).properties(
+        width=700,
+        height=400,
+        title=f"NPP, Precipitation, and RUE over Time (lat={nearest_lat:.2f}, lon={nearest_lon:.2f})"
+    )
+
+    chart_single_location
+    return
+
+
+@app.cell
+def _(mo):
     mo.md(text="## PCA")
     return
 
@@ -721,15 +1046,14 @@ def _(mo):
 def _(df):
     # ---------- Prepare data (same selection as before: numeric, excluding year and Npp_QC) ----------
 
-    pca_excluded_cols = {"year", "Npp_QC"}
+    pca_excluded_cols = {"year", "Npp_QC", "latitude", "longitude"}
     pca_numeric_cols = [
         c for c, dt in df.schema.items()
-        if dt.is_numeric() and c not in pca_excluded_cols
+        if dt.is_numeric() and c[-2:]!="sc" and c not in pca_excluded_cols 
     ]
 
     pca_input_pd = df.select(pca_numeric_cols).drop_nulls().to_pandas()
     print(f"Using {len(pca_numeric_cols)} numeric columns on {len(pca_input_pd)} complete rows")
-
     return pca_input_pd, pca_numeric_cols
 
 
@@ -799,7 +1123,7 @@ def _(cv, cv_diff, cv_hvw, plt):
         vmin=0, vmax=50,
         cbar_kwargs={"label": "CV (%)"}
     )
-    axes[1].set_title(f"CV (%) — Precipitation in the year, 2002–2018")
+    axes[1].set_title(f"CV (%) — Precipitation in the year, 2002–2023")
 
     # my CV precipitation in the vegetation period
     cv_second_band = cv.isel(band=1)  # second band by position
@@ -808,7 +1132,7 @@ def _(cv, cv_diff, cv_hvw, plt):
         vmin=0, vmax=50,
         cbar_kwargs={"label": "CV (%)"}
     )
-    axes[2].set_title(f"CV (%) — Precipitation in the vegetation period, 2002–2018")
+    axes[2].set_title(f"CV (%) — Precipitation in the vegetation period, 2002–2023")
 
     # my CV NPP
     cv_third_band = cv.isel(band=2)  # third band by position
@@ -817,7 +1141,7 @@ def _(cv, cv_diff, cv_hvw, plt):
         vmin=0, vmax=50,
         cbar_kwargs={"label": "CV (%)"}
     )
-    axes[3].set_title(f"CV (%) — Net primary productivity, 2002–2018")
+    axes[3].set_title(f"CV (%) — Net primary productivity, 2002–2023")
 
     # difference between CV precipitation in the year vs. vegetation period
     # positive values indicate year has higher CV, negative values indicate vegetation period has higher CV
