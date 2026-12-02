@@ -2,8 +2,8 @@
 
 # Choose model
 setwd("/Users/Wanja/Documents/non-equilibrium_data")
-folder <- "output/output_overnight"
-mod_name <- "mod3_smooth_20261016"
+folder <- "output/output_overnight_v2"
+mod_name <- "vegmod8_wiggly_withoutYear_withoutSpace_small_20261126"
 
 # Load model
 mod_path <- file.path(folder, paste0(mod_name, ".rds"))

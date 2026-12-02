@@ -11,8 +11,8 @@ library(vegan)
 setwd("/Users/Wanja/Documents/non-equilibrium_data")
 
 # File paths
-output_folder <- "output/output_overnight"
-mod_name <- "vegmod5_withoutSpace_20261017"
+output_folder <- "output/output_overnight_v2"
+mod_name <- "vegmod7_wiggly_withoutSpace_small_20261114"
 diag_folder <- file.path(output_folder, paste0(mod_name, "_diagnostics"))
 
 # Read model
@@ -74,7 +74,7 @@ hist(dist_long$distance_km, breaks = 30, col = "grey70", border = "white",
      xlab = "Distance (km)")
 
 # Set common distance classes for correlogram
-breaks <- seq(0, 15000, by = 2500)   # kilometres; adjust to your study extent
+breaks <- seq(0, 15000, by = 2500)   # kilometres; adjust to your study extent; look at near dists: seq(0, 4000, by = 1000)
 table(cut(dist_long$distance_km, breaks = breaks))
 
 

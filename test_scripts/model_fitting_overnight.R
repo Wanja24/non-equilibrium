@@ -110,11 +110,11 @@ length(unique(df$location_id))  # should equal n_sample_locations
 
 # Split locations into two distinct, reproducible samples (all years per location)
 set.seed(123)                      # keep fixed so the split is identical on every run
-n_sample_locations <- 25000        # size of each sample; adjust as needed
+n_sample_locations <- 24459        # size of each sample; adjust as needed
 
 all_locations <- sort(unique(df$location_id))   # sort() makes the result independent of row order
 
-#stopifnot(2 * n_sample_locations <= length(all_locations))  # both samples must fit
+stopifnot(2 * n_sample_locations <= length(all_locations))  # both samples must fit
 
 # One random permutation of all locations, then take consecutive blocks
 shuffled <- sample(all_locations)
@@ -122,10 +122,10 @@ locations_sample1 <- shuffled[1:n_sample_locations]
 locations_sample2 <- shuffled[(n_sample_locations + 1):(2 * n_sample_locations)]
 
 # Sanity checks: disjoint, correct size
-#stopifnot(length(intersect(locations_sample1, locations_sample2)) == 0)
+stopifnot(length(intersect(locations_sample1, locations_sample2)) == 0)
 
 #df <- df[df$location_id %in% locations_sample1, ]  # sample 1 overwrites df
-#df <- df[df$location_id %in% locations_sample2, ] # if sample 2 should overwrite df
+df <- df[df$location_id %in% locations_sample2, ] # if sample 2 should overwrite df
 
 nrow(df)                        # resulting row count
 length(unique(df$location_id))  # should equal n_sample_locations
@@ -301,7 +301,7 @@ model_registry <- list(
     family = tweedie(link = "log"),
     description = "Smoothers k=4/4, with CV, space + time"
   ),
-  mod4_wiggly = list(
+  mod4_wiggly_small = list(
     run = FALSE,
     formula = Npp ~ poly(tmmx_mean_sc, 2) + s(pr_sum_sc, bs = "cr", k = 4) +
       s(pr_sum_cv_sc, bs = "cr", k = 8) + elevation_mean_sc + year_sc,
@@ -318,7 +318,7 @@ model_registry <- list(
     description = "Smoothers k=4/4, with CV, no space, with time"
   ),
   mod6_wiggly_withoutSpace = list(
-    run = TRUE,
+    run = FALSE,
     formula = Npp ~ poly(tmmx_mean_sc, 2) + s(pr_sum_sc, bs = "cr", k = 4) +
       s(pr_sum_cv_sc, bs = "cr", k = 8) + elevation_mean_sc + year_sc,
     spatial = "off",
@@ -348,7 +348,7 @@ model_registry <- list(
     family = tweedie(link = "log"),
     description = "Vegetation period: Smoothers k=4/4, with CV, space + time"
   ),
-  vegmod4_wiggly = list(
+  vegmod4_wiggly_small = list(
     run = FALSE,
     formula = Npp ~ poly(veg_tmmx_mean_sc, 2) + s(veg_pr_sum_sc, bs = "cr", k = 4) +
       s(veg_pr_sum_cv_sc, bs = "cr", k = 8) + vegetation_length_sc + elevation_mean_sc + year_sc,
@@ -372,19 +372,19 @@ model_registry <- list(
     family = tweedie(link = "log"),
     description = "Vegetation period: Smoothers k=4/4, with CV, without vegetation length, space + time"
   ),
-  vegmod7_wiggly_withoutSpace = list(
-    run = TRUE,
+  vegmod7_wiggly_withoutSpace_small = list(
+    run = FALSE,
     formula = Npp ~ poly(veg_tmmx_mean_sc, 2) + s(veg_pr_sum_sc, bs = "cr", k = 4) +
       s(veg_pr_sum_cv_sc, bs = "cr", k = 8) + vegetation_length_sc + elevation_mean_sc + year_sc,
     spatial = "off",
     family = tweedie(link = "log"),
     description = "Vegetation period: Smoothers k=4/8, wigglier CV, space + time"
   ),
-  vegmod8_wiggly_withoutYear = list(
+  vegmod8_wiggly_withoutYear_withoutSpace_small = list(
     run = TRUE,
     formula = Npp ~ poly(veg_tmmx_mean_sc, 2) + s(veg_pr_sum_sc, bs = "cr", k = 4) +
       s(veg_pr_sum_cv_sc, bs = "cr", k = 8) + vegetation_length_sc + elevation_mean_sc,
-    spatial = "on",
+    spatial = "off",
     family = tweedie(link = "log"),
     description = "Vegetation period: Smoothers k=4/8, wigglier CV, space + time"
   ),
@@ -451,7 +451,7 @@ for (mod_name in models_to_run) {
   run_results <- rbind(run_results, data.frame(
     name = mod_name,
     description = spec$description,
-    data_used = if (!is.null(spec$data_name)) spec$data_name else "df (default 50000 locations)",
+    data_used = if (!is.null(spec$data_name)) spec$data_name else "df (default 25000 locations)",
     mesh_used = if (!is.null(spec$mesh_name)) spec$mesh_name else "mesh_1 (default cutoff 1)",
     run_time_secs = run_time,
     converged = converged,

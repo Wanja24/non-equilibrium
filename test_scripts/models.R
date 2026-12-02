@@ -251,7 +251,9 @@ ggplot(data = df, aes(y = vegetation_length, x = year)) + geom_smooth(se = TRUE)
 ggplot(data = df, aes(y = Npp, x = tmmn_mean)) + geom_smooth(se = TRUE)
 ggplot(data = df, aes(y = Npp, x = tmmx_mean)) + geom_smooth(se = TRUE)
 ggplot(data = df, aes(y = Npp, x = pr_sum)) + geom_smooth(se = TRUE)
-ggplot(data = df, aes(y = Npp, x = pr_sum_cv)) + geom_smooth(se = TRUE)
+ggplot(data = df, aes(y = Npp, x = pr_sum_cv)) + 
+  geom_point() +
+  geom_smooth(se = TRUE)
 ggplot(data = df, aes(y = Npp, x = elevation_mean)) + geom_smooth(se = TRUE)
 
 ggplot(data = df, aes(y = Npp, x = veg_tmmn_mean)) + geom_smooth(se = TRUE)

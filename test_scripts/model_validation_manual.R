@@ -173,10 +173,12 @@ print(all.equal(eta_fixed, p0$est_non_rf, tolerance = 1e-6))
 
 
 
-df1 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight/run_log_20261015.csv")
-df2 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight/run_log_20261016.csv")
-df3 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight/run_log_20261017.csv")
-df_all <- dplyr::bind_rows(df1, df2, df3)
+df1 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight_v2/run_log_20261106.csv")
+df2 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight_v2/run_log_20261107.csv")
+df3 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight_v2/run_log_20261108.csv")
+df4 <- read.csv("/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight_v2/run_log_20261114.csv")
+df_all <- dplyr::bind_rows(df1, df2, df3, df4)
 df_all
 df_all_sorted <- df_all[order(df_all$AIC), ]
-write.csv(df_all_sorted, "/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight/run_log_all_sorted.csv")
+write.csv(df_all, "/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight_v2/run_log_all.csv")
+write.csv(df_all_sorted, "/Users/Wanja/Documents/non-equilibrium_data/output/output_overnight_v2/run_log_all_sorted.csv")

@@ -18,7 +18,7 @@ setwd("/Users/Wanja/Documents/non-equilibrium_data")
 scaling_params <- read.csv("tables_wgs84_allyears/scaling_params_train_50000px_seed42.csv")
 
 # Folder with saved models
-output_folder <- "output/output_overnight"
+output_folder <- "output/output_overnight_v2"
 
 
 # Base R png device: same physical size as before (pixel values / 72 dpi), saved at 300 dpi
@@ -279,14 +279,14 @@ run_model_diagnostics <- function(mod, mod_name, output_folder) {
     ggsave(file.path(diag_folder, "obs_vs_fitted_smooth.png"), p_smooth, width = gg_width, height = gg_height, dpi = 300)
   }
 
-  invisible(list(predictions = pred_list, r1 = r1, r2 = r2)) #ran_pars = ran_pars, fixed_pars = fixed_pars, sanity = sanity_check,
+  invisible(list(predictions = pred_list)) #, r1 = r1, r2 = r2, ran_pars = ran_pars, fixed_pars = fixed_pars, sanity = sanity_check,
 }
 
 
 # Run across all saved models
 
-model_files <- list.files(output_folder, pattern = "^vegmod[0-9a-zA-Z_]+\\.rds$", full.names = FALSE)
-model_files <- c("vegmod6_withoutVeglength_20261017") # 
+model_files <- list.files(output_folder, pattern = "^mod[0-9a-zA-Z_]+\\.rds$", full.names = FALSE)
+model_files <- c("vegmod8_wiggly_withoutYear_withoutSpace_small_20261126.rds")
 model_names <- gsub("\\.rds$", "", model_files)
 
 n_ok <- 0
